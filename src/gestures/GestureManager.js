@@ -4,12 +4,13 @@ import simdBinary from '../../node_modules/@mediapipe/tasks-vision/wasm/vision_w
 import basicLoader from '../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_nosimd_internal.js?url'
 import basicBinary from '../../node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_nosimd_internal.wasm?url'
 import { analyzeHand } from './landmarks.js'
+import { HandController } from './HandController.js'
 
 const absolute = path => new URL(path, location.href).href
 const asset = path => absolute(import.meta.env.BASE_URL + path)
 
 const constraints = {
-  video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } },
+  video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } },
   audio: false,
 }
 
@@ -34,18 +35,23 @@ export class GestureManager {
     this.frameId = undefined
     this.lastSubmit = -Infinity
     this.lastVideoTime = -1
-
-    // Debounce / motion state
-    this.hold = { kind: null, since: 0 }
-    this.lastPinchAt = 0
-    this.wasPinching = false
-    this.prevX = null
-    this.baseSpan = null
+    this.videoFrameCallback = false
+    this.inferenceMs = 0
+    this.controller = new HandController(callbacks)
+    this.onVisibilityChange = () => {
+      this.controller.reset()
+      this.cb.onMotion?.({ velocityX: 0, zoomScale: null })
+    }
   }
 
   async start() {
     if (this.status === 'on' || this.status === 'loading') return
     const session = ++this.generation
+    this.status = 'loading'
+    this.controller.reset()
+    this.lastSubmit = -Infinity
+    this.lastVideoTime = -1
+    this.inferenceMs = 0
     this.notify('loading', '正在启动摄像头…')
 
     try {
@@ -101,8 +107,7 @@ export class GestureManager {
       }
 
       this.active = true
-      this.prevX = null
-      this.baseSpan = null
+      document.addEventListener('visibilitychange', this.onVisibilityChange)
       this.notify('on', '手势已开启 · 握拳/张掌/比心/捏合')
       this.schedule(session)
     } catch (error) {
@@ -128,8 +133,12 @@ export class GestureManager {
           resolve()
         } else if (data.type === 'result') {
           this.busy = false
-          if (this.active && !document.hidden) {
+          const age = performance.now() - data.time
+          this.inferenceMs += (age - this.inferenceMs) * 0.2
+          if (this.active && !document.hidden && age < 250) {
             this.handleHand(analyzeHand(data.result, data.aspect), data.time)
+          } else if (this.active) {
+            this.handleHand(null, performance.now())
           }
         } else if (data.type === 'error') {
           clearTimeout(timeout)
@@ -143,19 +152,23 @@ export class GestureManager {
 
   schedule(session) {
     if (!this.active || session !== this.generation || this.frameId !== undefined) return
-    const tick = now => {
+    const tick = (now, metadata) => {
       this.frameId = undefined
       if (!this.active || session !== this.generation) return
       this.schedule(session)
-      const videoTime = this.video.currentTime
-      if (this.busy || now - this.lastSubmit < (this.worker ? 66 : 110) || videoTime === this.lastVideoTime || this.video.readyState < 2) {
+      if (document.hidden) return
+      const videoTime = metadata?.mediaTime ?? this.video.currentTime
+      // Keep only one inference in flight and adapt the main-thread fallback to its cost.
+      const interval = this.worker ? 1000 / 30 - 2 : Math.max(50, this.inferenceMs * 2)
+      if (this.busy || now - this.lastSubmit < interval || videoTime === this.lastVideoTime || this.video.readyState < 2) {
         return
       }
       this.lastSubmit = now
       this.lastVideoTime = videoTime
       this.submit(now, session)
     }
-    this.frameId = requestAnimationFrame(tick)
+    this.videoFrameCallback = typeof this.video.requestVideoFrameCallback === 'function'
+    this.frameId = this.videoFrameCallback ? this.video.requestVideoFrameCallback(tick) : requestAnimationFrame(tick)
   }
 
   async submit(now, session) {
@@ -173,57 +186,19 @@ export class GestureManager {
         this.busy = false
       }
     } else if (this.model) {
-      const result = this.model.detectForVideo(this.video, now)
-      this.handleHand(analyzeHand(result, aspect), now)
+      try {
+        const started = performance.now()
+        const result = this.model.detectForVideo(this.video, now)
+        this.inferenceMs += (performance.now() - started - this.inferenceMs) * 0.2
+        this.handleHand(analyzeHand(result, aspect), now)
+      } catch {
+        this.fail('手势推理中断，请重新开启。')
+      }
     }
   }
 
   handleHand(hand, now) {
-    if (!hand) {
-      this.prevX = null
-      this.hold = { kind: null, since: 0 }
-      this.cb.onMotion?.({ deltaX: 0, zoomScale: null })
-      this.cb.onGestureLabel?.('等待手势进入画面…')
-      return
-    }
-
-    // Palm motion: horizontal rotation + depth zoom
-    if (this.baseSpan === null && hand.span > 0.08) {
-      this.baseSpan = hand.span
-    }
-    const deltaX = this.prevX === null ? 0 : hand.x - this.prevX
-    this.prevX = hand.x
-    const zoomScale = this.baseSpan ? Math.max(0.65, Math.min(1.85, hand.span / this.baseSpan)) : null
-    this.cb.onMotion?.({ deltaX: Math.abs(deltaX) > 0.004 ? deltaX : 0, zoomScale })
-
-    // Classify pose with brief stability hold
-    const kind = hand.heart ? 'heart' : hand.fist ? 'fist' : hand.open ? 'open' : hand.pinchContact ? 'pinch' : 'move'
-    if (kind !== this.hold.kind) {
-      this.hold = { kind, since: now }
-    }
-    const heldMs = now - this.hold.since
-
-    if (kind === 'heart' && heldMs > 320) {
-      this.cb.onGestureLabel?.('比心 · 凝聚 3D 爱心')
-      this.cb.onAction?.('heart')
-    } else if (kind === 'fist' && heldMs > 260) {
-      this.cb.onGestureLabel?.('握拳 · 聚合圣诞树')
-      this.cb.onAction?.('tree')
-    } else if (kind === 'open' && heldMs > 260) {
-      this.cb.onGestureLabel?.('张掌 · 绽放星光')
-      this.cb.onAction?.('burst')
-    } else if (kind === 'pinch' && heldMs > 260 && !this.wasPinching && now - this.lastPinchAt > 1400) {
-      this.wasPinching = true
-      this.lastPinchAt = now
-      this.cb.onGestureLabel?.('捏合 · 召唤回忆照片')
-      this.cb.onAction?.('photo')
-    } else if (kind === 'move') {
-      this.cb.onGestureLabel?.('移动手掌 · 旋转与缩放')
-    }
-
-    if (kind !== 'pinch') {
-      this.wasPinching = false
-    }
+    this.controller.update(hand, now)
   }
 
   fail(message) {
@@ -236,9 +211,11 @@ export class GestureManager {
     this.active = false
     this.busy = false
     if (this.frameId !== undefined) {
-      cancelAnimationFrame(this.frameId)
+      if (this.videoFrameCallback) this.video.cancelVideoFrameCallback(this.frameId)
+      else cancelAnimationFrame(this.frameId)
       this.frameId = undefined
     }
+    document.removeEventListener('visibilitychange', this.onVisibilityChange)
     this.worker?.terminate()
     this.worker = null
     this.model?.close()
@@ -248,7 +225,8 @@ export class GestureManager {
       this.stream = null
     }
     if (this.video) this.video.srcObject = null
-    this.cb.onMotion?.({ deltaX: 0, zoomScale: null })
+    this.controller.reset()
+    this.cb.onMotion?.({ velocityX: 0, zoomScale: null })
     if (emitOff) this.notify('off', '手势控制未开启')
   }
 

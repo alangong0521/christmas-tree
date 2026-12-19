@@ -735,8 +735,10 @@ export function makeTree(lite, config) {
     frame({ time, dt, spread, heart, burstWidth, audio, pixels, reduce, spinBoost = 0 }) {
       if (!reduce) {
         const baseSpin = heart > 0.5 ? 0.22 : 0.12
-        tree.rotation.y += dt * (baseSpin + spinBoost)
+        tree.rotation.y += dt * baseSpin
       }
+      // Explicit hand motion should work even with reduced background animation enabled.
+      tree.rotation.y += dt * spinBoost
 
       // Hide solid tree body smoothly when morphing into 3D Heart
       const bodyScale = Math.max(0.001, 1 - T.MathUtils.smoothstep(heart, 0.05, 0.75))

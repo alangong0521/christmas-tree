@@ -156,7 +156,11 @@ export function createWorld(container, { lite = false, config, getAudioLevel, on
   let burstWidth = 1
   let disposed = false
   let gestureSpin = 0
+  let gestureSpinTarget = 0
+  let gestureMotionAt = -Infinity
   let gestureZoomTarget = null
+  let gestureZoomBase = null
+  const gestureOffset = new T.Vector3()
 
   // Pointer interactions: click picks photo, hold (>260ms without drag) triggers temporary starlight burst
   const surface = renderer.domElement
@@ -266,9 +270,9 @@ export function createWorld(container, { lite = false, config, getAudioLevel, on
 
     // Smooth gesture zoom if active
     if (gestureZoomTarget !== null) {
-      const offset = camera.position.clone().sub(controls.target)
+      const offset = gestureOffset.copy(camera.position).sub(controls.target)
       const currentDist = offset.length()
-      const nextDist = T.MathUtils.damp(currentDist, gestureZoomTarget, 4.5, dt)
+      const nextDist = T.MathUtils.damp(currentDist, gestureZoomTarget, 8, dt)
       offset.setLength(nextDist)
       camera.position.copy(controls.target).add(offset)
     }
@@ -287,7 +291,8 @@ export function createWorld(container, { lite = false, config, getAudioLevel, on
 
     const rawAudio = getAudioLevel ? getAudioLevel() : 0
     level = T.MathUtils.damp(level, rawAudio, 6.5, dt)
-    gestureSpin = T.MathUtils.damp(gestureSpin, 0, 5.0, dt)
+    if (now - gestureMotionAt > 180) gestureSpinTarget = 0
+    gestureSpin = T.MathUtils.damp(gestureSpin, gestureSpinTarget, 14, dt)
 
     tree.frame({
       time,
@@ -347,12 +352,16 @@ export function createWorld(container, { lite = false, config, getAudioLevel, on
       gallery.clearFocus()
       onFocusChange?.(null)
     },
-    applyGestureMotion({ deltaX = 0, zoomScale = null }) {
-      gestureSpin = T.MathUtils.clamp(deltaX * 22, -4.5, 4.5)
+    applyGestureMotion({ velocityX = 0, zoomScale = null }) {
+      // Rotate the shared tree root: foliage, burst particles, heart and photos move together.
+      gestureSpinTarget = T.MathUtils.clamp(velocityX * 4.8, -4.5, 4.5)
+      gestureMotionAt = performance.now()
       if (zoomScale !== null) {
-        gestureZoomTarget = T.MathUtils.clamp(29.5 / zoomScale, 13, 42)
+        gestureZoomBase ??= camera.position.distanceTo(controls.target) * zoomScale
+        gestureZoomTarget = T.MathUtils.clamp(gestureZoomBase / zoomScale, 13, 44)
       } else {
         gestureZoomTarget = null
+        gestureZoomBase = null
       }
     },
     dispose() {

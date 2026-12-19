@@ -222,6 +222,8 @@ const gestures = new GestureManager(videoEl, {
     } else if (action === 'photo') {
       const name = world.summonNextPhoto(5.5)
       if (!name) showToast('相册暂无照片')
+    } else if (action === 'dismiss-photo') {
+      world.clearPhotoFocus()
     }
   },
 })
@@ -536,7 +538,9 @@ function renderDrawer() {
         <div class="guide-item"><span class="guide-key">🖐 五指张开</span><span>绽放漫天星光粒子</span></div>
         <div class="guide-item"><span class="guide-key">🫰 手指比心</span><span>凝聚跳动的 3D 粒子爱心</span></div>
         <div class="guide-item"><span class="guide-key">🤏 拇指食指捏合</span><span>召唤下一张 3D 回忆照片</span></div>
-        <div class="guide-item"><span class="guide-key">👋 掌心移动/前后</span><span>旋转视角与缩放距离</span></div>
+        <div class="guide-item"><span class="guide-key">👋 左右移动手掌</span><span>带动圣诞树、星光与爱心一起旋转</span></div>
+        <div class="guide-item"><span class="guide-key">🖐 张掌左右一挥</span><span>关闭已打开的照片</span></div>
+        <div class="guide-item"><span class="guide-key">↔ 手掌靠近/远离</span><span>平滑缩放距离</span></div>
       </div>
     `
     drawerBodyEl.querySelector('#btn-toggle-cam').addEventListener('click', () => {
