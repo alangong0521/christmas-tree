@@ -18,10 +18,11 @@ function burstTarget(rng) {
   const vertical = rng() * 2 - 1
   const reach = Math.pow(rng(), 0.36)
   const horizontal = Math.sqrt(1 - vertical * vertical) * reach
+  const burstRadius = 8.5
   return new T.Vector3(
-    Math.cos(yaw) * horizontal * 22,
-    1.5 + vertical * reach * 12.9,
-    Math.sin(yaw) * horizontal * 13,
+    Math.cos(yaw) * horizontal * burstRadius,
+    1.5 + vertical * reach * burstRadius,
+    Math.sin(yaw) * horizontal * burstRadius,
   )
 }
 
@@ -160,7 +161,7 @@ const pointVertex = `
   uniform float time;
   uniform float spread;
   uniform float heart;
-  uniform float burstWidth;
+  uniform float burstScale;
   uniform float pixels;
   uniform float audio;
   uniform float garland;
@@ -178,7 +179,9 @@ const pointVertex = `
   void main() {
     float s = seed * 6.283185;
     vec3 target = position + drift;
-    target.xz *= burstWidth;
+    // Scale the sphere uniformly so narrow viewports keep a circular silhouette.
+    vec3 burstCenter = vec3(0.0, 1.5, 0.0);
+    target = burstCenter + (target - burstCenter) * burstScale;
 
     vec3 p = mix(position, target, spread);
     p += spread * (1.0 - heart) * vec3(
@@ -274,7 +277,7 @@ export function makePoints(rows, garland = false) {
     time: { value: 0 },
     spread: { value: 0 },
     heart: { value: 0 },
-    burstWidth: { value: 1 },
+    burstScale: { value: 1 },
     pixels: { value: 1 },
     audio: { value: 0 },
     garland: { value: garland ? 1 : 0 },
@@ -510,11 +513,11 @@ function animateOrnaments(parts, motion) {
   const translatedOrigin = new T.Vector3()
   const rotation = new T.Quaternion()
   let lastSpread = 0
-  let lastWidth = 1
+  let lastScale = 1
   let lastCount = 0
 
-  return (count, spread, width) => {
-    if (spread === lastSpread && width === lastWidth && count === lastCount) return
+  return (count, spread, scale) => {
+    if (spread === lastSpread && scale === lastScale && count === lastCount) return
     if (spread === 0) {
       if (lastSpread !== 0) {
         for (const { mesh, home } of matrices) {
@@ -527,9 +530,9 @@ function animateOrnaments(parts, motion) {
       for (let i = 0; i < count; i++) {
         const { home, target, axis, spin, lift } = motion[i]
         position.set(
-          T.MathUtils.lerp(home.x, target.x * width, spread),
-          T.MathUtils.lerp(home.y, target.y, spread) + rise * lift,
-          T.MathUtils.lerp(home.z, target.z * width, spread),
+          T.MathUtils.lerp(home.x, target.x * scale, spread),
+          T.MathUtils.lerp(home.y, 1.5 + (target.y - 1.5) * scale, spread) + rise * lift,
+          T.MathUtils.lerp(home.z, target.z * scale, spread),
         )
         rotation.setFromAxisAngle(axis, spin * spread)
         translatedOrigin.copy(home).applyQuaternion(rotation)
@@ -545,7 +548,7 @@ function animateOrnaments(parts, motion) {
       for (const { mesh } of matrices) mesh.instanceMatrix.needsUpdate = true
     }
     lastSpread = spread
-    lastWidth = width
+    lastScale = scale
     lastCount = count
   }
 }
@@ -670,9 +673,9 @@ function decorations(lite) {
     boxes,
     baubles,
     update,
-    frame(spread, width) {
-      animateBalls(balls.count, spread, width)
-      animateBoxes(packageWrap.count, spread, width)
+    frame(spread, scale) {
+      animateBalls(balls.count, spread, scale)
+      animateBoxes(packageWrap.count, spread, scale)
     },
   }
 }
@@ -732,7 +735,7 @@ export function makeTree(lite, config) {
   return {
     root: tree,
     update,
-    frame({ time, dt, spread, heart, burstWidth, audio, pixels, reduce, spinBoost = 0 }) {
+    frame({ time, dt, spread, heart, burstScale, audio, pixels, reduce, spinBoost = 0 }) {
       if (!reduce) {
         const baseSpin = heart > 0.5 ? 0.22 : 0.12
         tree.rotation.y += dt * baseSpin
@@ -753,7 +756,7 @@ export function makeTree(lite, config) {
       foliage.scale.set(crownWidth, 1, crownWidth)
 
       if (body.visible) {
-        jewelry.frame(spread * (1 - heart * 0.7), burstWidth)
+        jewelry.frame(spread * (1 - heart * 0.7), burstScale)
       }
 
       topper.mesh.rotation.y = reduce ? 0.07 : Math.sin(time * 0.54) * 0.7
@@ -776,7 +779,7 @@ export function makeTree(lite, config) {
       const pu = particles.material.uniforms
       pu.spread.value = spread
       pu.heart.value = heart
-      pu.burstWidth.value = burstWidth
+      pu.burstScale.value = burstScale
     },
   }
 }

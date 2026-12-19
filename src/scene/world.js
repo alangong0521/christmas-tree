@@ -153,7 +153,7 @@ export function createWorld(container, { lite = false, config, getAudioLevel, on
   let prev = null
   let frameId = 0
   let pixels = 1
-  let burstWidth = 1
+  let burstScale = 1
   let disposed = false
   let gestureSpin = 0
   let gestureSpinTarget = 0
@@ -227,7 +227,7 @@ export function createWorld(container, { lite = false, config, getAudioLevel, on
     if (!w || !h) return
     const mobile = w < 760
     const ratio = w / h
-    burstWidth = T.MathUtils.clamp(ratio * 0.82, 0.45, 1)
+    burstScale = T.MathUtils.clamp(ratio * 0.82, 0.45, 1)
     pixels = Math.min(lite ? 1 : 1.45, window.devicePixelRatio || 1)
     renderer.setPixelRatio(pixels)
     renderer.setSize(w, h, false)
@@ -299,7 +299,7 @@ export function createWorld(container, { lite = false, config, getAudioLevel, on
       dt,
       spread,
       heart,
-      burstWidth,
+      burstScale,
       audio: level,
       pixels,
       reduce,
