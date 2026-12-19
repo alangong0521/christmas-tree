@@ -18,7 +18,7 @@ function burstTarget(rng) {
   const vertical = rng() * 2 - 1
   const reach = Math.pow(rng(), 0.36)
   const horizontal = Math.sqrt(1 - vertical * vertical) * reach
-  const burstRadius = 8.5
+  const burstRadius = 11
   return new T.Vector3(
     Math.cos(yaw) * horizontal * burstRadius,
     1.5 + vertical * reach * burstRadius,
